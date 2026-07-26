@@ -1,85 +1,70 @@
-# Recursive Observability for AI Agents: Building AgentScope on SigNoz MCP
+# Your agent looks healthy. It isn’t. Building recursive observability with SigNoz MCP
 
-**Track:** Agents of SigNoz · AI & Agent Observability  
-**Repo:** [github.com/bhanu-dev82/agentscope](https://github.com/bhanu-dev82/agentscope)  
-**Demo:** [Demo video (~2:43)](https://github.com/bhanu-dev82/agentscope/blob/master/docs/Demo_AgentScope.mp4)
+**Hackathon:** Agents of SigNoz · Track 1 (AI & Agent Observability)  
+**Code:** [github.com/bhanu-dev82/agentscope](https://github.com/bhanu-dev82/agentscope)  
+**Demo video (~2:43):** [Demo_AgentScope.mp4](https://github.com/bhanu-dev82/agentscope/blob/master/docs/Demo_AgentScope.mp4)
 
----
+I spent a solid chunk of this week staring at a dashboard that said everything was fine while the agent underneath was spinning in a tool loop. Latency looked normal. Error rate was zero. HTTP kept returning 200. Tokens kept leaving the account.
 
-## What you will walk away with
+That gap — “green APM, broken agent” — is what pushed me to build **AgentScope** for the Agents of SigNoz hackathon.
 
-By the end of this post you will see how we:
+![AgentScope overview — hero and live stats](https://raw.githubusercontent.com/bhanu-dev82/agentscope/master/docs/screenshots/01-overview.png)
 
-1. Deployed **SigNoz with Foundry** (`casting.yaml` + MCP enabled)
-2. Instrumented a multi-agent **LangGraph** pipeline with **OpenTelemetry GenAI** semantic conventions
-3. Used the **SigNoz MCP server as a continuous data plane** (not a one-shot chat)
-4. Built a **Watchdog** that detects tool loops, cost spikes, and silent failures from real ClickHouse aggregates
-5. Proved **recursive observability**: the monitor emits its own spans back into the same SigNoz service
-
-If you are building AI agents and your APM dashboard is still “all green” while tokens burn, this is for you.
+*Our operator console. The tagline is not marketing fluff; it is the bug report we kept hitting.*
 
 ---
 
-## The problem: healthy HTTP, broken agents
+## Why standard APM lies to you about agents
 
-Modern agent stacks look fine on classic RED metrics:
+I am not saying traces are useless. They are necessary. But most of the agent failures I care about are **semantic**:
 
-- Latency is acceptable  
-- Error rate is 0%  
-- Every span is `HTTP 200`
+- Same tool fires over and over in one conversation (loop)
+- A researcher step burns thousands of tokens on padding or retries
+- The model returns confident garbage and the HTTP layer still celebrates
 
-Meanwhile the agent can:
+None of that shows up as a 5xx. Your SLO board stays calm. You only notice when the bill arrives or a user says the answer is nonsense.
 
-- Call the same tool **ten times** in one trace (tool loop)  
-- Pad prompts and spike token cost  
-- Return fluent garbage with a successful status code (silent semantic failure)
+For Track 1 I wanted something sharper than “we exported OpenTelemetry to SigNoz.” The question I wrote on a sticky note was:
 
-Those are **semantic** failures. HTTP and “status code” APM do not see them.
+**If an agent can use SigNoz through MCP, can that same agent show up as spans inside SigNoz?**
 
-For the **Agents of SigNoz** hackathon (Track 1: AI & Agent Observability), we built **AgentScope** to answer one question:
-
-> *Can we observe AI agents using an agent that reads SigNoz over MCP—and still see that monitor inside SigNoz itself?*
-
-We call that **recursive observability**.
+That loop — monitor using the product, then appear inside the product — is what I ended up calling **recursive observability**. Slightly dramatic name. Accurate description.
 
 ---
 
-## What we built (short)
+## AgentScope in one picture
 
-**AgentScope** has three layers:
+Three moving parts:
 
-| Layer | Role |
-|--------|------|
-| **Pipeline** | LangGraph: Planner → Researcher → Summarizer (Gemini) |
-| **SigNoz** | Traces, metrics, logs, dashboards — deployed via Foundry |
-| **Watchdog** | Meta-agent that polls SigNoz **MCP** every ~10s, detects bad patterns, logs interventions, emits its own OTel spans |
+1. A small multi-agent pipeline (Planner → Researcher → Summarizer) on LangGraph + Gemini  
+2. Self-hosted **SigNoz** from Foundry, with MCP turned on  
+3. A **Watchdog** process that polls SigNoz MCP, runs detectors, logs interventions, and writes its own spans back
+
+![Architecture strip and chaos sessions in the UI](https://raw.githubusercontent.com/bhanu-dev82/agentscope/master/docs/screenshots/02-architecture-sessions.png)
+
+*UI → pipeline → SigNoz → Watchdog. Recent sessions show loop / cost / silent inject modes we actually ran.*
+
+Rough data path:
 
 ```
-User / UI
-   │
-   ▼
-FastAPI ──► LangGraph pipeline (Gemini)
-   │              │ OTLP :4317
-   │              ▼
-   │         SigNoz (traces · metrics · logs · dashboards)
-   │              ▲
-   │              │ MCP :8000  (signoz_aggregate_traces, …)
-   └──────── Watchdog (poll loop + own OTel spans)
+Browser UI (:3000)
+    → FastAPI (:8888) runs LangGraph
+        → OTLP gRPC (:4317) into SigNoz
+            ← Watchdog polls MCP (:8000)
+            → Watchdog also exports spans on OTLP
 ```
 
-Chaos inject buttons create **real span patterns** (not fake alerts). The Watchdog finds them through MCP. Then you open SigNoz and see both the pipeline tree **and** the Watchdog tree under service `agentscope`.
+Chaos buttons in the UI do not flip a boolean for the detector. They make the pipeline emit **real** span shapes. The Watchdog only sees what ClickHouse has after ingestion. That constraint kept me honest.
 
 ---
 
-## How we used SigNoz (the mandatory part)
+## How I actually used SigNoz
 
-This section is the core of the submission: **not** “we sent some traces,” but **which SigNoz surfaces we actually leaned on**.
+This is the section judges care about, so I will be concrete.
 
-### 1. Foundry install — reproducible stack
+### Foundry, not a mystery compose file
 
-Hackathon rules expect **Foundry** with `casting.yaml` and `casting.yaml.lock` so judges can re-cast the same deployment.
-
-We enabled MCP in the casting file:
+Rules want `casting.yaml` and `casting.yaml.lock` in the repo. Fair. I cast SigNoz with MCP enabled:
 
 ```yaml
 apiVersion: v1alpha1
@@ -97,214 +82,135 @@ spec:
 
 ```bash
 foundryctl cast -f casting.yaml
-# UI :8080 · OTLP :4317 · MCP :8000
 ```
 
-**Why Foundry mattered for us**
+After that: UI on 8080, OTLP on 4317, MCP on 8000.
 
-- One command local SigNoz (not a fragile hand-written compose)  
-- Lockfile for reproducible judge re-runs  
-- First-class **MCP** endpoint next to the product UI  
+I lost half an evening when OTLP stopped accepting data while the UI still looked healthy. Turns out OpAMP had rewritten collector pipelines toward `nop` receivers. Fix was boring and real: force file-based collector config, recreate the ingester, watch logs until gRPC 4317 came back. If your demo has “no traces,” check the collector before you rewrite application code. I rewrote application code first. Do not be me.
 
-**Gotcha we hit:** OpAMP can rewrite collector pipelines so OTLP receivers become `nop`. When `:4317` stopped accepting data, we forced file-based collector config via compose override and recreated the ingester. If your demo “has no traces,” check the collector first—not only your app code.
+### Traces with agent-shaped names
 
-### 2. OpenTelemetry into SigNoz — full GenAI tree
+I bootstrapped OpenTelemetry **before** LangChain imports. Order matters; I learned that the hard way when half the spans vanished.
 
-We bootstrapped OTel **before** LangChain imports (order matters for instrumentation):
+What landed in SigNoz for service `agentscope`:
 
-- **Traces** → OTLP gRPC `http://localhost:4317`  
-- **Metrics** → same exporter, periodic reader  
-- **Logs** → Python `agentscope.*` loggers bridged to OTel logs  
+- `invoke_workflow AgentPipeline`
+- `invoke_agent Planner` / `Researcher` / `Summarizer`
+- `execute_tool web_search`
+- generate / LLM spans from the model path
+- attributes like `gen_ai.agent.name`, token usage, conversation id
 
-Pipeline spans use GenAI-oriented naming and attributes, for example:
+I did not invent a new observability religion here. I just refused to ship a single fat “HTTP POST /run” span and call it agent ops.
 
-- `invoke_workflow AgentPipeline`  
-- `invoke_agent Planner` / `Researcher` / `Summarizer`  
-- `execute_tool web_search`  
-- `generate_content …`  
-- Attributes such as `gen_ai.agent.name`, `gen_ai.usage.input_tokens`, `gen_ai.conversation.id`
+### MCP as a polling data plane (not a chat stunt)
 
-In **SigNoz Traces Explorer**, filter `service.name = agentscope` and you get the full agent tree—not a single black-box HTTP span.
+A lot of demos open MCP, ask one question, screenshot the answer, done. Fine for a keynote. Useless as an ops loop.
 
-**Why SigNoz (not “any OTLP backend”)**
+My Watchdog:
 
-- One UI for traces + metrics + logs  
-- ClickHouse-backed aggregates we could query **through MCP**  
-- Product features we actually used in the demo (explorer, services, dashboards, API keys)
+1. Opens MCP session to `http://localhost:8000/mcp`
+2. Sends `SIGNOZ-API-KEY` (created in SigNoz → Settings → API Keys)
+3. Every ~10 seconds calls tools like `signoz_aggregate_traces`
+4. Parses the response
+5. Runs detectors
+6. Dedupes on `(failure_type, trace_id)` so it does not spam forever
+7. Writes a critical log (optional webhook if you set one)
+8. Emits `invoke_agent Watchdog` plus child tool spans such as `execute_tool signoz_loop_check`
 
-### 3. SigNoz MCP as a continuous monitoring plane
+![Watchdog intervention log after real detections](https://raw.githubusercontent.com/bhanu-dev82/agentscope/master/docs/screenshots/04-watchdog.png)
 
-This is the design choice that separates AgentScope from “we asked MCP once in a chat.”
+*Loop, cost spike, silent failure — each with action `logged_critical` and a real trace id.*
 
-The Watchdog:
+One parser bug cost me more time than the detectors: MCP aggregate payloads are **columnar** (`columns` + `data`), not a list of objects. My first code assumed rows-of-dicts, scanned “three rows,” found nothing, and I almost blamed ClickHouse. Always print the raw shape once.
 
-1. Opens an MCP session to `http://localhost:8000/mcp`  
-2. Authenticates with a **SigNoz API key** (`SIGNOZ-API-KEY` header)  
-3. Every ~10 seconds calls tools such as **`signoz_aggregate_traces`**  
-4. Parses **columnar** responses (`columns` + `data` arrays)—not list-of-dicts  
-5. Runs detectors (loop / cost / error cascade / silent failure)  
-6. Dedupes findings by `(type, trace_id)`  
-7. Executes an action (always **critical log**; optional webhook)  
-8. Emits spans: `invoke_agent Watchdog` and `execute_tool signoz_loop_check` (etc.)
+### What the detectors look for
 
-So MCP is not a toy. It is the **data plane** for a control loop that lives next to the pipeline process.
+| Inject | Pipeline does | Watchdog looks for |
+|--------|----------------|--------------------|
+| Loop | Ten `web_search` tool spans in one trace | count of `execute_tool *` per (trace, name) > 5 |
+| Cost spike | Heavy token padding on the researcher | High input token sum on the trace |
+| Silent failure | Garbage tool output + span `semantic_failure silent_output` | Aggregate on name containing `semantic_failure` |
 
-**Detectors (what we query for)**
+For loops I group by span **name** (`execute_tool web_search`) more than nested attributes. Attributes were flaky under time pressure; names were stable in the explorer.
 
-| Failure | What the pipeline injects | What MCP aggregate looks for |
-|---------|---------------------------|------------------------------|
-| **Loop** | 10× `web_search` in one trace | `count(execute_tool *) > 5` per `(traceID, name)` |
-| **Cost spike** | Large token padding on researcher | High sum of input tokens per trace |
-| **Silent failure** | Garbage tools + `semantic_failure silent_output` span | Aggregate on name containing `semantic_failure` |
+I also had to exclude the Watchdog’s own `signoz_*_check` tools from the loop rule. Otherwise the monitor alerts on itself and you invent a very philosophical outage.
 
-Loop detection groups by span **name** (`execute_tool web_search`) because that is stable in SigNoz even when attribute maps lag. We **exclude** Watchdog’s own `signoz_*_check` tool names so the monitor does not alert on itself.
+### Metrics, logs, dashboards
 
-### 4. Traces Explorer — recursive proof
-
-After a loop inject:
-
-1. Pipeline completes with **HTTP 200** (error rate still 0%)  
-2. Wait ~15–40s for OTLP batch + ClickHouse (we label this in the UI so demos don’t lie)  
-3. Watchdog shows an intervention: *tool `web_search` called 10 times…* with a real `trace_id`  
-4. In SigNoz Traces you find:
-
-   - Pipeline spans for the inject  
-   - **`invoke_agent Watchdog`**  
-   - **`execute_tool signoz_loop_check`** (and cost / error / silent checks on other cycles)
-
-That last pair is the **recursive proof**: the monitor is a first-class citizen of the same observability product it uses.
-
-### 5. Metrics, logs, dashboards, API keys
-
-We did not stop at traces:
-
-- **Metrics:** token usage and operation duration export to SigNoz  
-- **Logs:** structured Watchdog / pipeline logs via OTel log bridge  
-- **API keys:** created in SigNoz UI → Settings → API Keys for MCP auth  
-- **Dashboards / views:** scripted provisioning via MCP (`scripts/create_signoz_resources.py`) for Agent Health, token cost, and Watchdog-oriented views  
-
-Foundry + API key + MCP is the glue that makes “agent uses SigNoz” more than a marketing slide.
+Traces carried the story, but I still exported metrics (token usage, durations), bridged Python logs into OTel, and scripted a few dashboards/views through MCP. Not every panel is glamorous. Having **API keys + MCP + Foundry** in one product is what made the Watchdog feel like a real consumer of SigNoz instead of a side script scraping HTML.
 
 ---
 
-## Operator UI and chaos demo
+## The live path I show in the video
 
-Judges (and we, while debugging) need a surface that is not only the SigNoz UI.
+![Live Demo — chaos inject while HTTP stays green](https://raw.githubusercontent.com/bhanu-dev82/agentscope/master/docs/screenshots/03-live-demo.png)
 
-The React console (`localhost:3000`) has:
+*Inject loop / cost / silent. Status can still be Complete with a 200 path.*
 
-- **Overview** — hero problem statement, architecture, session stats  
-- **Live Demo** — run pipeline or inject loop / cost / silent failure  
-- **Watchdog** — live intervention log, detection path, link into SigNoz  
+Hero path:
 
-The demo narrative is intentionally simple:
+1. Open Live Demo, hit **Inject loop**
+2. Pipeline finishes. No HTTP error theater. Error rate still zero.
+3. Wait. I mean it — **15 to 40 seconds** for OTLP batch + ClickHouse. The UI even says so. Instant detection would be a lie.
+4. Watchdog tab lights up: tool `web_search` called 10 times, threshold 5, `logged_critical`, real `trace_id`
+5. Jump to SigNoz Traces
 
-> Inject a failure that looks green in APM → wait for real ingestion → Watchdog catches it via MCP → open SigNoz and prove the Watchdog’s own spans.
+![SigNoz Traces — invoke_agent Watchdog and signoz_*_check tools](https://raw.githubusercontent.com/bhanu-dev82/agentscope/master/docs/screenshots/05-signoz-recursive.png)
 
----
+*This is the recursive proof. Same service name. Monitor spans next to pipeline traffic.*
 
-## Architecture decisions (why this shape)
+When `invoke_agent Watchdog` and `execute_tool signoz_loop_check` showed up next to the pipeline, the sticky note question was answered. The monitor is not invisible. It is another agent-shaped workload on the same backend.
 
-### Why LangGraph + manual/semantic spans
-
-Auto-instrumentation alone often shows “LLM called” without agent role or tool loop structure. We combine instrumentation with explicit `invoke_agent` / `execute_tool` naming so SigNoz filters and MCP aggregates stay human-readable.
-
-### Why polling MCP instead of only alerts
-
-Alerts are great in production. For the hackathon story we wanted:
-
-- An **agent-shaped** consumer of SigNoz (tool calls = MCP tools)  
-- Spans that **prove** the agent ran (`invoke_agent Watchdog`)  
-- Detectors we can explain line-by-line in a 3-minute video  
-
-Polling + aggregate tools maps cleanly onto “agent uses the product.”
-
-### Why chaos inject
-
-Waiting for a natural loop in a short demo is unreliable. Injected failures still create **real OTel spans** in ClickHouse. The Watchdog does not get a side-channel “cheat code”—it only sees what SigNoz MCP returns.
+Full walkthrough is in the [demo video](https://github.com/bhanu-dev82/agentscope/blob/master/docs/Demo_AgentScope.mp4) (~2:43). Deck is in the repo if you want slides.
 
 ---
 
-## Lessons learned (honest)
+## Things that bit me (so you skip them)
 
-1. **Columnar MCP results** — If you assume JSON rows of objects, detectors silently do nothing. Normalize `columns` + `data` first.  
-2. **Ingestion lag is real** — Design the demo for 20–40s, not “instant magic.”  
-3. **Name-based grouping beats fragile attributes** for loop detection under time pressure.  
-4. **Exclude the monitor’s tools** from loop rules or you invent infinite self-alerts.  
-5. **Foundry/OpAMP** can break OTLP without breaking the UI—verify the collector when traces disappear.  
-6. **Recursive design forces good hygiene** — Once the Watchdog is a service in the same product, span names and filters become part of the product UX.
+**Ingestion lag.** I almost built a fake “instant alert” path for the demo. Glad I did not. Real ClickHouse lag is part of the product story.
 
----
+**Self-alerting.** Exclude your own MCP tool spans from loop detection. Sounds obvious after midnight. Less obvious before.
 
-## Stack summary
+**Collector config vs UI health.** SigNoz UI up ≠ OTLP path healthy. Verify 4317 when traces disappear.
 
-| Piece | Choice |
-|--------|--------|
-| Observability | **SigNoz** (Foundry, OTLP, MCP, Traces, metrics, logs, dashboards) |
-| Agents | LangGraph + Gemini |
-| API | FastAPI |
-| UI | React + Vite |
-| Language | Python 3.12, Node 18+ |
+**Attribute worship.** Nice when they index cleanly. For hackathon detectors, span names got me further.
+
+**English + live demo.** I am not a native English speaker. I wrote a short script, practiced once off camera, and recorded with OBS. Slow is fine. Clear inject → detect → SigNoz is better than fast mumbling.
 
 ---
 
-## Try it
+## Stack, short
+
+- **SigNoz** via Foundry (`casting.yaml`, MCP, API keys, traces/metrics/logs)
+- **Python** FastAPI + LangGraph + Gemini
+- **OTel** traces, metrics, logs to OTLP
+- **React** operator UI for inject + interventions
+- Repo: [bhanu-dev82/agentscope](https://github.com/bhanu-dev82/agentscope)
+
+Run sketch (details in README):
 
 ```bash
 git clone https://github.com/bhanu-dev82/agentscope.git
 cd agentscope
 foundryctl cast -f casting.yaml
-cp .env.example .env   # SIGNOZ_API_KEY + GEMINI_API_KEY
+cp .env.example .env   # SIGNOZ_API_KEY, GEMINI_API_KEY
 python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-python -m src.run
-# other terminal
-cd ui && npm install && npm run dev -- --port 3000
+pip install -r requirements.txt && python -m src.run
+cd ui && npm i && npm run dev -- --port 3000
 ```
 
-Then: Live Demo → Inject loop → Watchdog tab → SigNoz Traces for `invoke_agent Watchdog`.
+---
+
+## Closing
+
+I did not invent agent monitoring. I wired a small multi-agent app to **SigNoz the way the hackathon asks you to** — Foundry, deep signals, MCP as something an agent actually calls on a timer — and I made the monitor leave fingerprints in the same traces UI.
+
+If your agents only look healthy, dig one layer under HTTP. And if you build a watchdog, put *it* on the board too.
+
+**Recursive observability:** observe agents with an agent, through SigNoz MCP. The monitor is itself monitored, in the same product.
 
 ---
 
-## Conclusion
+*Written for Agents of SigNoz (Track 1). New post about this hackathon project — not a pre-blogging-challenge piece.*
 
-You saw how AgentScope uses **SigNoz as the system of record** for multi-agent work:
-
-- **Foundry** for a reproducible SigNoz + MCP stack  
-- **OpenTelemetry GenAI** spans for the agent tree  
-- **MCP aggregates** as a continuous Watchdog data plane  
-- **Traces Explorer** for the recursive proof  
-- **Metrics, logs, dashboards, and API keys** as first-class ops surfaces  
-
-The soundbite we use in the demo:
-
-> **Recursive observability: observe agents with an agent, through SigNoz MCP. The monitor is itself monitored—in the same product.**
-
-If you are building agents in 2026, instrument them like production services—and consider whether your **monitor** should also be a user of your observability platform.
-
----
-
-## Links
-
-- **GitHub:** [bhanu-dev82/agentscope](https://github.com/bhanu-dev82/agentscope)  
-- **Demo video:** [docs/Demo_AgentScope.mp4](https://github.com/bhanu-dev82/agentscope/blob/master/docs/Demo_AgentScope.mp4)  
-- **Pitch deck:** [docs/AgentScope_Demo_Deck.pptx](https://github.com/bhanu-dev82/agentscope/blob/master/docs/AgentScope_Demo_Deck.pptx)  
-- **SigNoz:** [signoz.io](https://signoz.io) · [Foundry / agents of SigNoz](https://www.wemakedevs.org/hackathons/signoz)  
-
----
-
-*Written for the Agents of SigNoz hackathon (Track 1: AI & Agent Observability). This post is a new write-up of the hackathon project and how SigNoz was used—not a pre-blogging-challenge article.*
-
----
-
-### Medium publishing tips (for you)
-
-1. New story on Medium → paste this markdown (or copy section by section).  
-2. Title: keep the H1 above.  
-3. Add tags: `SigNoz`, `OpenTelemetry`, `AI Agents`, `Observability`, `Hackathon`.  
-4. Optionally embed screenshots from the repo:  
-   `https://raw.githubusercontent.com/bhanu-dev82/agentscope/master/docs/screenshots/01-overview.png`  
-   (same for `02` … `05`).  
-5. Publish **Public** (or Unlisted if Medium allows link sharing—public is safer for judges).  
-6. Copy the published URL into the form field **Project blog link**.  
-7. In the form, declare AI assistance honestly if asked.
+**Links:** [GitHub](https://github.com/bhanu-dev82/agentscope) · [Video](https://github.com/bhanu-dev82/agentscope/blob/master/docs/Demo_AgentScope.mp4) · [Deck](https://github.com/bhanu-dev82/agentscope/blob/master/docs/AgentScope_Demo_Deck.pptx) · [SigNoz](https://signoz.io)
