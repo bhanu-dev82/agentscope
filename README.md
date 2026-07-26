@@ -4,6 +4,42 @@ Multi-agent pipeline + Watchdog that uses **SigNoz MCP as a continuous monitorin
 
 Built for the **Agents of SigNoz** hackathon (Track: AI & Agent Observability).
 
+> **One-liner for judges:** *Recursive observability* — we observe AI agents using a Watchdog that reads SigNoz over MCP and writes its own spans back into the same product.
+
+---
+
+## Screenshots
+
+### Overview — the pitch
+
+![AgentScope overview hero](docs/screenshots/01-overview.png)
+
+*“Your agent looks healthy. It isn’t.”* Hero, live stats, and the system architecture (React UI → Agent Pipeline → SigNoz → Watchdog).
+
+### Architecture + chaos sessions
+
+![Architecture diagram and recent sessions](docs/screenshots/02-architecture-sessions.png)
+
+Recent sessions show real inject modes (`LOOP`, `COST_SPIKE`, `SILENT_FAILURE`) with links into SigNoz traces.
+
+### Live Demo — chaos inject
+
+![Live Demo chaos injection](docs/screenshots/03-live-demo.png)
+
+Run a healthy pipeline or inject tool-loop / cost-spike / silent-failure patterns. HTTP stays **200 OK**; semantic failure is what the Watchdog finds.
+
+### Watchdog — detect → act
+
+![Watchdog intervention log](docs/screenshots/04-watchdog.png)
+
+Interventions from ClickHouse aggregates over MCP: loop (10× `web_search`), cost spike, and silent failure — each with `trace_id` and action `logged_critical`.
+
+### SigNoz — recursive proof
+
+![SigNoz Traces Explorer showing Watchdog spans](docs/screenshots/05-signoz-recursive.png)
+
+In SigNoz Traces (service `agentscope`): `invoke_agent Watchdog` and child tools `execute_tool signoz_loop_check` / `signoz_cost_check` / `signoz_error_check` / `signoz_silent_check`. **The monitor is itself monitored.**
+
 ---
 
 ## The problem in one sentence
@@ -138,6 +174,7 @@ Creates Agent Health, Token Cost Tracker, Watchdog Monitor dashboards and three 
 ```
 agentscope/
 ├── casting.yaml              # Foundry
+├── docs/screenshots/         # README product shots
 ├── src/
 │   ├── instrumentation.py    # OTel bootstrap (before LangChain)
 │   ├── pipeline/             # LangGraph agents + tools
