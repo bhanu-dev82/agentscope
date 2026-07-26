@@ -8,6 +8,19 @@ Built for the **Agents of SigNoz** hackathon (Track: AI & Agent Observability).
 
 ---
 
+## Demo video & slides
+
+| Asset | Link |
+|---|---|
+| **Demo video** (~2:43) | [docs/Demo_AgentScope.mp4](docs/Demo_AgentScope.mp4) |
+| **Pitch deck** | [docs/AgentScope_Demo_Deck.pptx](docs/AgentScope_Demo_Deck.pptx) |
+
+**Video walkthrough:** problem → Live Demo inject (tool loop) → Watchdog intervention → SigNoz recursive spans (`invoke_agent Watchdog`) → soundbite close.
+
+> **Tip for judges:** if GitHub’s in-browser player is slow, download the MP4 or open the repo locally.
+
+---
+
 ## Screenshots
 
 ### Overview — the pitch
@@ -174,7 +187,10 @@ Creates Agent Health, Token Cost Tracker, Watchdog Monitor dashboards and three 
 ```
 agentscope/
 ├── casting.yaml              # Foundry
-├── docs/screenshots/         # README product shots
+├── docs/
+│   ├── Demo_AgentScope.mp4   # demo video
+│   ├── AgentScope_Demo_Deck.pptx
+│   └── screenshots/          # README product shots
 ├── src/
 │   ├── instrumentation.py    # OTel bootstrap (before LangChain)
 │   ├── pipeline/             # LangGraph agents + tools
