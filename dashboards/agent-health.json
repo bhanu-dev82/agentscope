@@ -1,0 +1,149 @@
+{
+  "title": "AgentScope — Agent Health",
+  "description": "Real-time agent operations, error rates, and latency. Filter by service.name=agentscope.",
+  "tags": ["agentscope", "agents", "hackathon"],
+  "layout": [],
+  "widgets": [
+    {
+      "id": "agent-ops",
+      "title": "Agent Operations / min",
+      "description": "Count of invoke_agent spans per agent per minute",
+      "panelTypes": "graph",
+      "fillSpans": false,
+      "nullZeroValues": "zero",
+      "query": {
+        "queryType": "builder",
+        "builder": {
+          "queryData": [
+            {
+              "dataSource": "traces",
+              "queryName": "A",
+              "aggregateOperator": "count",
+              "aggregateAttribute": { "key": "", "dataType": "", "type": "", "isColumn": false, "isJSON": false },
+              "filters": {
+                "op": "AND",
+                "items": [
+                  { "id": "f1", "key": { "key": "service.name", "dataType": "string", "type": "resource", "isColumn": false }, "op": "=", "value": "agentscope" },
+                  { "id": "f2", "key": { "key": "gen_ai.operation.name", "dataType": "string", "type": "tag", "isColumn": false }, "op": "=", "value": "invoke_agent" }
+                ]
+              },
+              "groupBy": [{ "key": "gen_ai.agent.name", "dataType": "string", "type": "tag", "isColumn": false }],
+              "expression": "A",
+              "disabled": false,
+              "stepInterval": 60,
+              "orderBy": [{ "columnName": "timestamp", "order": "desc" }],
+              "reduceTo": "last",
+              "limit": 0
+            }
+          ],
+          "queryFormulas": []
+        }
+      }
+    },
+    {
+      "id": "error-rate",
+      "title": "Error Spans / min",
+      "description": "Count of spans with has_error=true",
+      "panelTypes": "graph",
+      "fillSpans": false,
+      "nullZeroValues": "zero",
+      "query": {
+        "queryType": "builder",
+        "builder": {
+          "queryData": [
+            {
+              "dataSource": "traces",
+              "queryName": "A",
+              "aggregateOperator": "count",
+              "aggregateAttribute": { "key": "", "dataType": "", "type": "", "isColumn": false, "isJSON": false },
+              "filters": {
+                "op": "AND",
+                "items": [
+                  { "id": "f1", "key": { "key": "service.name", "dataType": "string", "type": "resource", "isColumn": false }, "op": "=", "value": "agentscope" },
+                  { "id": "f2", "key": { "key": "has_error", "dataType": "bool", "type": "tag", "isColumn": true }, "op": "=", "value": "true" }
+                ]
+              },
+              "groupBy": [],
+              "expression": "A",
+              "disabled": false,
+              "stepInterval": 60,
+              "reduceTo": "last",
+              "limit": 0
+            }
+          ],
+          "queryFormulas": []
+        }
+      }
+    },
+    {
+      "id": "tool-calls",
+      "title": "Tool Calls / min (loop detector)",
+      "description": "Spikes here indicate loop injection — Watchdog detects when >5 calls in 90s",
+      "panelTypes": "graph",
+      "fillSpans": false,
+      "nullZeroValues": "zero",
+      "query": {
+        "queryType": "builder",
+        "builder": {
+          "queryData": [
+            {
+              "dataSource": "traces",
+              "queryName": "A",
+              "aggregateOperator": "count",
+              "aggregateAttribute": { "key": "", "dataType": "", "type": "", "isColumn": false, "isJSON": false },
+              "filters": {
+                "op": "AND",
+                "items": [
+                  { "id": "f1", "key": { "key": "service.name", "dataType": "string", "type": "resource", "isColumn": false }, "op": "=", "value": "agentscope" },
+                  { "id": "f2", "key": { "key": "gen_ai.operation.name", "dataType": "string", "type": "tag", "isColumn": false }, "op": "=", "value": "execute_tool" }
+                ]
+              },
+              "groupBy": [{ "key": "gen_ai.tool.name", "dataType": "string", "type": "tag", "isColumn": false }],
+              "expression": "A",
+              "disabled": false,
+              "stepInterval": 60,
+              "reduceTo": "last",
+              "limit": 0
+            }
+          ],
+          "queryFormulas": []
+        }
+      }
+    },
+    {
+      "id": "pipeline-p99",
+      "title": "Pipeline Duration p99 (ns)",
+      "description": "End-to-end latency of invoke_workflow AgentPipeline spans",
+      "panelTypes": "graph",
+      "fillSpans": false,
+      "nullZeroValues": "zero",
+      "query": {
+        "queryType": "builder",
+        "builder": {
+          "queryData": [
+            {
+              "dataSource": "traces",
+              "queryName": "A",
+              "aggregateOperator": "p99",
+              "aggregateAttribute": { "key": "durationNano", "dataType": "float64", "type": "tag", "isColumn": true, "isJSON": false },
+              "filters": {
+                "op": "AND",
+                "items": [
+                  { "id": "f1", "key": { "key": "service.name", "dataType": "string", "type": "resource", "isColumn": false }, "op": "=", "value": "agentscope" },
+                  { "id": "f2", "key": { "key": "gen_ai.operation.name", "dataType": "string", "type": "tag", "isColumn": false }, "op": "=", "value": "invoke_workflow" }
+                ]
+              },
+              "groupBy": [],
+              "expression": "A",
+              "disabled": false,
+              "stepInterval": 60,
+              "reduceTo": "last",
+              "limit": 0
+            }
+          ],
+          "queryFormulas": []
+        }
+      }
+    }
+  ]
+}

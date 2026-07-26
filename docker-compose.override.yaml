@@ -1,0 +1,21 @@
+# Optional: run AgentScope API next to Foundry-generated SigNoz stack.
+# Usage (from agentscope/ after foundryctl cast):
+#   docker compose -f pours/deployment/compose.yaml -f docker-compose.override.yaml up -d agentscope-api
+#
+# Prefer local `python -m src.run` during development (hot reload, easier logs).
+
+services:
+  agentscope-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8888:8888"
+    env_file:
+      - .env
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://signoz-ingester-1:4317
+      SIGNOZ_MCP_URL: http://signoz-mcp:8000/mcp
+    networks:
+      - default
+    restart: unless-stopped
